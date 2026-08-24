@@ -85,6 +85,15 @@ export interface ChatMessage {
   timestamp: number;
 }
 
+/** Metadata row for a saved chat session (~/.folio/chats/<id>.json). */
+export interface ChatSessionMeta {
+  id: string;
+  title: string;
+  updated_at: number;
+  context_path: string;
+  message_count: number;
+}
+
 export interface AiConfig {
   provider: string;
   apiKey: string;
