@@ -203,7 +203,10 @@ export interface SessionState {
 export const defaultSettings: AppSettings = {
   theme: 'dark',
   fontSize: 14,
-  fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, Monaco, 'Courier New', monospace",
+  // 'Apple SD Gothic Neo' covers Korean glyphs explicitly — without it they hit
+  // an implicit system fallback whose taller metrics make lines jitter while
+  // typing with the IME.
+  fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, Monaco, 'Apple SD Gothic Neo', 'Courier New', monospace",
   tabSize: 4,
   wordWrap: 'off',
   autoSave: true,
