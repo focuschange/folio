@@ -8,8 +8,9 @@ export interface PromptTemplate {
   name: string;
   /** One-line description shown in the dropdown. */
   description: string;
-  /** System prompt sent to the model (wins over default context-based system). */
-  systemPrompt: string;
+  /** System prompt sent to the model (wins over default context-based system).
+   *  Custom prompts omit this and use the default system prompt. */
+  systemPrompt?: string;
   /**
    * Optional user-message template. `{input}` is replaced with the text after
    * the command. If omitted, the user text is sent as-is.
@@ -66,12 +67,49 @@ export const BUILTIN_TEMPLATES: PromptTemplate[] = [
   },
 ];
 
+// --------------------------------------------------------------------------
+// Custom prompts (#107) — scanned from ~/.folio/prompts/*.md by the backend.
+// File format: stem = command name, first line = description, body = template
+// with an optional `{input}` placeholder. Builtins win on name collision.
+// --------------------------------------------------------------------------
+
+interface CustomPrompt {
+  name: string;
+  description: string;
+  template: string;
+}
+
+let customTemplates: PromptTemplate[] = [];
+
+/** Load custom prompts from the backend. No-op outside Tauri or on error. */
+export async function loadCustomTemplates(): Promise<void> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const prompts = await invoke<CustomPrompt[]>('list_custom_prompts');
+    const builtinNames = new Set(BUILTIN_TEMPLATES.map(t => t.name));
+    customTemplates = prompts
+      .filter(p => !builtinNames.has(p.name))
+      .map(p => ({
+        name: p.name,
+        description: p.description || `커스텀 프롬프트 (${p.name}.md)`,
+        userTemplate: p.template.includes('{input}') ? p.template : `${p.template}\n\n{input}`,
+      }));
+  } catch {
+    customTemplates = [];
+  }
+}
+
+function allTemplates(): PromptTemplate[] {
+  return [...BUILTIN_TEMPLATES, ...customTemplates];
+}
+
 /** Parse leading `/commandName rest…` — returns match + remainder, or null. */
 export function parseSlashCommand(input: string): { template: PromptTemplate; rest: string } | null {
   const m = /^\/([a-z][a-z0-9_-]*)\s*(.*)$/is.exec(input);
   if (!m) return null;
   const [, name, rest] = m;
-  const template = BUILTIN_TEMPLATES.find(t => t.name === name.toLowerCase());
+  const template = allTemplates().find(t => t.name === name.toLowerCase());
   if (!template) return null;
   return { template, rest: rest.trimStart() };
 }
@@ -79,7 +117,7 @@ export function parseSlashCommand(input: string): { template: PromptTemplate; re
 /** Find templates whose name starts with the prefix (for dropdown filtering). */
 export function matchTemplatePrefix(prefix: string): PromptTemplate[] {
   const p = prefix.toLowerCase();
-  return BUILTIN_TEMPLATES.filter(t => t.name.startsWith(p));
+  return allTemplates().filter(t => t.name.startsWith(p));
 }
 
 /** Expand the user message using the template's userTemplate. */

@@ -12,6 +12,7 @@ import {
   matchTemplatePrefix,
   parseSlashCommand,
   expandUserMessage,
+  loadCustomTemplates,
   type PromptTemplate,
 } from '../../utils/promptTemplates';
 import {
@@ -210,6 +211,11 @@ export function AiChatPanel() {
     return () => {
       streamCtrlRef.current?.cancel();
     };
+  }, []);
+
+  // #107: pick up user prompts from ~/.folio/prompts on each panel mount
+  useEffect(() => {
+    loadCustomTemplates();
   }, []);
 
   const handleSend = useCallback(async () => {
