@@ -1,6 +1,6 @@
 mod commands;
 
-use commands::{ai_commands, file_commands, git_commands, settings_commands, ssh_commands, terminal_commands};
+use commands::{ai_commands, chat_commands, file_commands, git_commands, settings_commands, ssh_commands, terminal_commands};
 use tauri::{Emitter, Manager};
 use tauri::menu::{Menu, Submenu, MenuItem, PredefinedMenuItem};
 
@@ -176,6 +176,11 @@ pub fn run() {
             settings_commands::save_session,
             settings_commands::load_session,
             settings_commands::list_custom_prompts,
+            // Chat history commands
+            chat_commands::list_chats,
+            chat_commands::load_chat,
+            chat_commands::save_chat,
+            chat_commands::delete_chat,
             // Terminal commands
             terminal_commands::run_command,
             // AI commands

@@ -59,6 +59,8 @@ interface AppState {
   // AI Chat
   chatMessages: ChatMessage[];
   chatLoading: boolean;
+  /** Current persisted chat session id (~/.folio/chats/<id>.json). */
+  chatSessionId: string | null;
 
   // Settings
   settings: AppSettings;
@@ -129,6 +131,9 @@ interface AppState {
   setSplitTab: (tabId: string | null) => void;
   addChatMessage: (msg: ChatMessage) => void;
   clearChatMessages: () => void;
+  /** Restore a saved chat session into the panel. */
+  restoreChatSession: (id: string, messages: ChatMessage[]) => void;
+  setChatSessionId: (id: string | null) => void;
   setChatLoading: (v: boolean) => void;
   appendToLastAssistantMessage: (text: string) => void;
   setLastAssistantMessage: (content: string) => void;
@@ -187,6 +192,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   previewVisible: true,
   chatMessages: [],
   chatLoading: false,
+  chatSessionId: null,
   // Initialize settings synchronously from cached theme so first paint already
   // matches the user's preference (no dark→light flash). Full settings are
   // hydrated from disk by useSettings shortly after mount.
@@ -542,7 +548,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSplitTab: (tabId) => set({ splitTabId: tabId }),
 
   addChatMessage: (msg) => set(state => ({ chatMessages: [...state.chatMessages, msg] })),
-  clearChatMessages: () => set({ chatMessages: [] }),
+  // Clearing the panel also detaches from the persisted session — the next
+  // message starts a fresh history file instead of overwriting the old one.
+  clearChatMessages: () => set({ chatMessages: [], chatSessionId: null }),
+  restoreChatSession: (id, messages) => set({ chatSessionId: id, chatMessages: messages }),
+  setChatSessionId: (id) => set({ chatSessionId: id }),
   setChatLoading: (v) => set({ chatLoading: v }),
   appendToLastAssistantMessage: (text) => set(state => {
     const list = state.chatMessages;

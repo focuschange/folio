@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { isSensitivePath, SENSITIVE_PLACEHOLDER } from '../../utils/sensitivePatterns';
-import { Send, Trash2, FileCode2, Loader2, AlertCircle, Settings, Square, Copy, ArrowDownToLine, Check } from 'lucide-react';
-import type { ChatMessage, AiConfig } from '../../types';
+import { Send, Trash2, FileCode2, Loader2, AlertCircle, Settings, Square, Copy, ArrowDownToLine, Check, History, X } from 'lucide-react';
+import type { ChatMessage, AiConfig, ChatSessionMeta } from '../../types';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { streamAiChat, type StreamController } from '../../utils/aiStream';
@@ -138,6 +138,9 @@ export function AiChatPanel() {
   const fileTree = useAppStore(s => s.fileTree);
   const projectRoot = useAppStore(s => s.projectRoot);
   const recentFiles = useAppStore(s => s.recentFiles);
+  const chatSessionId = useAppStore(s => s.chatSessionId);
+  const setChatSessionId = useAppStore(s => s.setChatSessionId);
+  const restoreChatSession = useAppStore(s => s.restoreChatSession);
 
   const activeTab = tabs.find(t => t.id === activeTabId);
 
@@ -217,6 +220,69 @@ export function AiChatPanel() {
   useEffect(() => {
     loadCustomTemplates();
   }, []);
+
+  // -------- #98: persistent chat history (~/.folio/chats/*.json) --------
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyList, setHistoryList] = useState<ChatSessionMeta[]>([]);
+
+  // Auto-save whenever a turn finishes (streaming done) and there is content.
+  useEffect(() => {
+    if (!isTauri || chatLoading || chatMessages.length === 0) return;
+    let id = chatSessionId;
+    if (!id) {
+      id = `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      setChatSessionId(id);
+    }
+    const firstUser = chatMessages.find(m => m.role === 'user');
+    const title = (firstUser?.content ?? '(untitled)').replace(/\s+/g, ' ').slice(0, 40);
+    const payload = JSON.stringify({
+      id,
+      title,
+      updatedAt: Date.now(),
+      contextPath: activeTab?.path ?? '',
+      messages: chatMessages,
+    });
+    tauriInvoke('save_chat', { id, chatJson: payload }).catch(() => {
+      /* history persistence is best-effort — never block chatting */
+    });
+    // activeTab intentionally not a dep: save on message/loading changes only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatLoading, chatMessages, chatSessionId, setChatSessionId]);
+
+  const openHistory = useCallback(async () => {
+    if (!historyOpen) {
+      try {
+        setHistoryList(await tauriInvoke<ChatSessionMeta[]>('list_chats'));
+      } catch {
+        setHistoryList([]);
+      }
+    }
+    setHistoryOpen(o => !o);
+  }, [historyOpen]);
+
+  const loadHistoryItem = useCallback(async (id: string) => {
+    try {
+      const raw = await tauriInvoke<string>('load_chat', { id });
+      const parsed = JSON.parse(raw) as { messages?: ChatMessage[] };
+      restoreChatSession(id, parsed.messages ?? []);
+      setHistoryOpen(false);
+    } catch {
+      setError('대화를 불러오지 못했습니다.');
+    }
+  }, [restoreChatSession]);
+
+  const deleteHistoryItem = useCallback(async (id: string) => {
+    try {
+      await tauriInvoke('delete_chat', { id });
+      setHistoryList(list => list.filter(m => m.id !== id));
+      // Deleting the session we're currently attached to also clears the
+      // panel — otherwise the auto-save would immediately resurrect the
+      // conversation under a fresh id.
+      if (id === chatSessionId) clearChatMessages();
+    } catch {
+      /* ignore */
+    }
+  }, [chatSessionId, clearChatMessages]);
 
   const handleSend = useCallback(async () => {
     const raw = input.trim();
@@ -394,9 +460,18 @@ export function AiChatPanel() {
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className={`flex items-center justify-between px-3 py-1.5 text-[10px] uppercase tracking-wider ${textMuted}`}>
+      <div className={`relative flex items-center justify-between px-3 py-1.5 text-[10px] uppercase tracking-wider ${textMuted}`}>
         <span>AI Chat</span>
         <div className="flex items-center gap-1">
+          {isTauri && (
+            <button
+              onClick={openHistory}
+              className={`${historyOpen ? 'text-blue-400' : textMuted} hover:text-blue-400`}
+              title="대화 히스토리"
+            >
+              <History size={10} />
+            </button>
+          )}
           <button
             onClick={() => setIncludeContext(v => !v)}
             className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] transition-colors ${
@@ -412,11 +487,54 @@ export function AiChatPanel() {
           <button
             onClick={clearChatMessages}
             className={`${textMuted} hover:text-red-400`}
-            title="Clear chat"
+            title="Clear chat (새 대화 시작)"
           >
             <Trash2 size={10} />
           </button>
         </div>
+
+        {/* #98: chat history dropdown */}
+        {historyOpen && (
+          <div className={`absolute right-2 top-full mt-1 w-72 max-h-80 overflow-y-auto rounded-md border shadow-lg z-50 normal-case tracking-normal ${
+            theme === 'dark' ? 'bg-zinc-800 border-zinc-600' : 'bg-white border-zinc-300'
+          }`}>
+            {historyList.length === 0 ? (
+              <div className={`px-3 py-4 text-center text-xs ${textMuted}`}>저장된 대화가 없습니다</div>
+            ) : (
+              historyList.map(meta => (
+                <div
+                  key={meta.id}
+                  onClick={() => loadHistoryItem(meta.id)}
+                  className={`group flex items-start gap-2 px-3 py-2 cursor-pointer text-xs border-b last:border-b-0 ${
+                    theme === 'dark' ? 'border-zinc-700/60 hover:bg-zinc-700/50' : 'border-zinc-100 hover:bg-zinc-100'
+                  } ${meta.id === chatSessionId ? (theme === 'dark' ? 'bg-zinc-700/40' : 'bg-zinc-100/80') : ''}`}
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className={`truncate ${theme === 'dark' ? 'text-zinc-200' : 'text-zinc-800'}`}>
+                      {meta.title || '(untitled)'}
+                    </div>
+                    <div className={`flex items-center gap-2 mt-0.5 text-[10px] ${textMuted}`}>
+                      <span>{new Date(meta.updated_at).toLocaleString()}</span>
+                      <span>· {meta.message_count}개</span>
+                      {meta.context_path && (
+                        <span className="truncate text-blue-400/80">
+                          {meta.context_path.split('/').pop()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); deleteHistoryItem(meta.id); }}
+                    className={`opacity-0 group-hover:opacity-100 shrink-0 mt-0.5 ${textMuted} hover:text-red-400`}
+                    title="삭제"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-3">
