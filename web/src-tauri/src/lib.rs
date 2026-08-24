@@ -175,6 +175,7 @@ pub fn run() {
             settings_commands::save_settings,
             settings_commands::save_session,
             settings_commands::load_session,
+            settings_commands::list_custom_prompts,
             // Terminal commands
             terminal_commands::run_command,
             // AI commands
