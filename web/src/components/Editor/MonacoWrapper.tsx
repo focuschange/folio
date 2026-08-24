@@ -332,6 +332,14 @@ export function MonacoWrapper({ tab, onEditorMount }: MonacoWrapperProps) {
 
   const monacoTheme = settings.theme === 'dark' ? 'vs-dark' : 'vs';
 
+  // Guarantee a Korean-capable font before the generic fallback regardless of
+  // what the user configured (e.g. plain "Menlo"). Otherwise Korean glyphs hit
+  // an implicit system fallback with taller metrics, jiggling the line while
+  // the IME composes.
+  const fontFamily = /Apple SD Gothic Neo|Noto Sans KR/i.test(settings.fontFamily)
+    ? settings.fontFamily
+    : `${settings.fontFamily.replace(/,?\s*monospace\s*$/i, '')}, 'Apple SD Gothic Neo', monospace`;
+
   return (
     <div ref={containerRef} className="h-full w-full">
       <Editor
@@ -342,7 +350,17 @@ export function MonacoWrapper({ tab, onEditorMount }: MonacoWrapperProps) {
         onMount={handleMount}
         options={{
           fontSize: settings.fontSize,
-          fontFamily: settings.fontFamily,
+          fontFamily,
+          // Pin the line height so fallback glyphs (e.g. Korean during IME
+          // composition) can't grow the line box and cause 1-2px jitter.
+          lineHeight: Math.round(settings.fontSize * 1.6),
+          // With the default ('auto'), Monaco fills its hidden IME textarea
+          // with a multi-line page of text and scrolls it by caretLine *
+          // lineHeight to line up the overlay. WKWebView lands that scroll
+          // 1-2px off, so Korean composition jiggles on every line but the
+          // first. 'off' makes the textarea hold only the word before the
+          // cursor (no newlines → no scroll → no misalignment).
+          accessibilitySupport: 'off',
           tabSize: settings.tabSize,
           wordWrap: settings.wordWrap,
           minimap: { enabled: settings.minimap },
