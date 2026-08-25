@@ -191,6 +191,7 @@ export function SettingsDialog() {
               <SettingToggle label="Bracket Pair Colorization" checked={settings.bracketPairColorization} onChange={v => update('bracketPairColorization', v)} theme={theme} />
               <SettingToggle label="Smooth Scrolling" checked={settings.smoothScrolling} onChange={v => update('smoothScrolling', v)} theme={theme} />
               <SettingToggle label="Sync Markdown Preview Scroll" checked={settings.scrollSync} onChange={v => update('scrollSync', v)} theme={theme} />
+              <SettingToggle label="드래그 선택 시 자동 복사" checked={settings.autoCopyOnSelect} onChange={v => update('autoCopyOnSelect', v)} theme={theme} />
             </>
           )}
 
