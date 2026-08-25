@@ -312,6 +312,25 @@ export function SettingsDialog() {
                 </div>
               </div>
 
+              {/* #104: monthly spend budget for the status-bar warning */}
+              <div className={`mt-3 pt-3 border-t ${border}`}>
+                <div className="text-[11px] font-semibold mb-2">💰 토큰 사용량</div>
+                <SettingRow label="월 예산 (USD)">
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={settings.aiMonthlyBudgetUsd || 0}
+                    onChange={e => update('aiMonthlyBudgetUsd', Math.max(0, Number(e.target.value) || 0))}
+                    className={selectClass}
+                  />
+                </SettingRow>
+                <div className={`text-[10px] ${textMuted} mt-1 leading-relaxed`}>
+                  0 = 무제한. 상태바에 이번 달 누적 토큰·추정 비용이 표시되고,
+                  예산의 80% 초과 시 주황, 100% 초과 시 빨강으로 경고합니다.
+                </div>
+              </div>
+
               <div className="flex items-center justify-end gap-2 pt-2">
                 {aiSaved && <span className="text-xs text-green-400">Saved!</span>}
                 <button
