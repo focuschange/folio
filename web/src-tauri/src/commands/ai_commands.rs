@@ -364,10 +364,15 @@ pub async fn ai_chat_stream(
     };
 
     match result {
-        Ok(full_text) => {
+        Ok((full_text, input_tokens, output_tokens)) => {
             let _ = app.emit(
                 &format!("ai-done-{}", request_id),
-                json!({ "full_text": full_text }),
+                json!({
+                    "full_text": full_text,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "model": config.model,
+                }),
             );
             Ok(())
         }
@@ -410,13 +415,15 @@ pub async fn ai_edit(
     ai_chat_stream(app, request_id, messages, None, Some(system)).await
 }
 
+/// Returns (full_text, input_tokens, output_tokens). Token counts are 0 when
+/// the provider didn't report usage.
 async fn stream_claude(
     app: &AppHandle,
     request_id: &str,
     config: &AiConfig,
     messages: &[ChatMessage],
     system: Option<String>,
-) -> Result<String, String> {
+) -> Result<(String, u64, u64), String> {
     let api_messages: Vec<AnthropicMessage> = messages
         .iter()
         .map(|m| AnthropicMessage { role: m.role.clone(), content: m.content.clone() })
@@ -456,6 +463,8 @@ async fn stream_claude(
     let mut stream = response.bytes_stream();
     let mut buf = Vec::<u8>::new();
     let mut full_text = String::new();
+    let mut input_tokens = 0u64;
+    let mut output_tokens = 0u64;
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Stream error: {}", e))?;
@@ -469,17 +478,32 @@ async fn stream_claude(
             if data.is_empty() { continue; }
 
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
-                if v.get("type").and_then(|t| t.as_str()) == Some("content_block_delta") {
-                    if let Some(text) = v.pointer("/delta/text").and_then(|t| t.as_str()) {
-                        full_text.push_str(text);
-                        let _ = app.emit(&chunk_event, json!({ "text": text }));
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("content_block_delta") => {
+                        if let Some(text) = v.pointer("/delta/text").and_then(|t| t.as_str()) {
+                            full_text.push_str(text);
+                            let _ = app.emit(&chunk_event, json!({ "text": text }));
+                        }
                     }
+                    // #104: usage — input arrives on message_start, cumulative
+                    // output on each message_delta (last one wins).
+                    Some("message_start") => {
+                        if let Some(n) = v.pointer("/message/usage/input_tokens").and_then(|n| n.as_u64()) {
+                            input_tokens = n;
+                        }
+                    }
+                    Some("message_delta") => {
+                        if let Some(n) = v.pointer("/usage/output_tokens").and_then(|n| n.as_u64()) {
+                            output_tokens = n;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
     }
 
-    Ok(full_text)
+    Ok((full_text, input_tokens, output_tokens))
 }
 
 // ---------------------------------------------------------------------------
@@ -595,13 +619,15 @@ async fn ghost_openai(config: &AiConfig, model: &str, system: &str, user: &str) 
     Ok(parsed.choices.first().map(|c| c.message.content.clone()).unwrap_or_default())
 }
 
+/// Returns (full_text, input_tokens, output_tokens). Token counts are 0 when
+/// the provider didn't report usage.
 async fn stream_openai(
     app: &AppHandle,
     request_id: &str,
     config: &AiConfig,
     messages: &[ChatMessage],
     system: Option<String>,
-) -> Result<String, String> {
+) -> Result<(String, u64, u64), String> {
     let mut api_messages: Vec<OpenAiMessage> = Vec::new();
     api_messages.push(OpenAiMessage {
         role: "system".into(),
@@ -617,6 +643,8 @@ async fn stream_openai(
         "model": config.model,
         "max_tokens": 4096,
         "stream": true,
+        // #104: ask OpenAI to append a final chunk carrying token usage.
+        "stream_options": { "include_usage": true },
         "messages": api_messages,
     });
 
@@ -643,6 +671,8 @@ async fn stream_openai(
     let mut stream = response.bytes_stream();
     let mut buf = Vec::<u8>::new();
     let mut full_text = String::new();
+    let mut input_tokens = 0u64;
+    let mut output_tokens = 0u64;
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Stream error: {}", e))?;
@@ -662,9 +692,16 @@ async fn stream_openai(
                         let _ = app.emit(&chunk_event, json!({ "text": text }));
                     }
                 }
+                // #104: with include_usage, the final chunk has a usage object.
+                if let Some(n) = v.pointer("/usage/prompt_tokens").and_then(|n| n.as_u64()) {
+                    input_tokens = n;
+                }
+                if let Some(n) = v.pointer("/usage/completion_tokens").and_then(|n| n.as_u64()) {
+                    output_tokens = n;
+                }
             }
         }
     }
 
-    Ok(full_text)
+    Ok((full_text, input_tokens, output_tokens))
 }

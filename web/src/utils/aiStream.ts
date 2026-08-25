@@ -1,6 +1,8 @@
 // Frontend wrapper for streaming AI commands (ai_chat_stream, ai_edit).
 // Rust backend emits per-request events: ai-chunk-{id}, ai-done-{id}, ai-error-{id}.
 
+import { useAppStore } from '../store/useAppStore';
+
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -70,8 +72,14 @@ async function runStream(
       listen<{ text: string }>(chunkEvent, (e) => {
         if (!settled) handlers.onChunk(e.payload.text);
       }),
-      listen<{ full_text: string }>(doneEvent, (e) => {
+      listen<{ full_text: string; input_tokens?: number; output_tokens?: number; model?: string }>(doneEvent, (e) => {
         if (settled) return;
+        // #104: every streaming request funnels through here — record token
+        // usage centrally so callers don't need to care.
+        const { input_tokens = 0, output_tokens = 0, model = '' } = e.payload;
+        if (input_tokens > 0 || output_tokens > 0) {
+          useAppStore.getState().recordAiUsage(input_tokens, output_tokens, model);
+        }
         handlers.onDone(e.payload.full_text);
         cleanup();
       }),

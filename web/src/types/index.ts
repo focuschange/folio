@@ -160,6 +160,21 @@ export interface AppSettings {
   scrollSync: boolean;
   /** Show hidden files/directories (starting with '.') in the file tree. Default false. */
   showHiddenFiles: boolean;
+  /** Monthly AI spend budget in USD for the status-bar warning. 0 = no limit. */
+  aiMonthlyBudgetUsd: number;
+}
+
+/** Cumulative AI token usage for the current month (#104). Persisted in
+ *  localStorage('folio-ai-usage'); resets when the month rolls over. */
+export interface AiUsageState {
+  /** 'YYYY-MM' the counters belong to. */
+  month: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** Estimated cost in USD (0 for models missing from the price table). */
+  costUsd: number;
+  lastInputTokens: number;
+  lastOutputTokens: number;
 }
 
 export interface FileInfo {
@@ -230,4 +245,5 @@ export const defaultSettings: AppSettings = {
   editorPadding: 16,
   scrollSync: true,
   showHiddenFiles: false,
+  aiMonthlyBudgetUsd: 0,
 };

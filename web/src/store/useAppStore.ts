@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import type { EditorTab, AppSettings, FileEntry, GitStatusEntry, GitLogEntry, SessionState, RightTab, TodoItem, LinkInfo, ChatMessage, SplitDirection, ViewMode } from '../types';
+import type { EditorTab, AppSettings, FileEntry, GitStatusEntry, GitLogEntry, SessionState, RightTab, TodoItem, LinkInfo, ChatMessage, SplitDirection, ViewMode, AiUsageState } from '../types';
 import { defaultSettings } from '../types';
 import { getLanguageFromPath } from '../utils/languages';
 import { isSensitivePath } from '../utils/sensitivePatterns';
+import { loadAiUsage, saveAiUsage, emptyUsage, estimateCostUsd, currentMonth } from '../utils/aiPricing';
 
 interface AppState {
   // Tabs
@@ -61,6 +62,8 @@ interface AppState {
   chatLoading: boolean;
   /** Current persisted chat session id (~/.folio/chats/<id>.json). */
   chatSessionId: string | null;
+  /** #104: this month's AI token usage + estimated cost. */
+  aiUsage: AiUsageState;
 
   // Settings
   settings: AppSettings;
@@ -134,6 +137,8 @@ interface AppState {
   /** Restore a saved chat session into the panel. */
   restoreChatSession: (id: string, messages: ChatMessage[]) => void;
   setChatSessionId: (id: string | null) => void;
+  /** Add one finished AI request's token usage to the monthly counters. */
+  recordAiUsage: (inputTokens: number, outputTokens: number, model: string) => void;
   setChatLoading: (v: boolean) => void;
   appendToLastAssistantMessage: (text: string) => void;
   setLastAssistantMessage: (content: string) => void;
@@ -193,6 +198,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   chatMessages: [],
   chatLoading: false,
   chatSessionId: null,
+  aiUsage: loadAiUsage(),
   // Initialize settings synchronously from cached theme so first paint already
   // matches the user's preference (no dark→light flash). Full settings are
   // hydrated from disk by useSettings shortly after mount.
@@ -553,6 +559,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearChatMessages: () => set({ chatMessages: [], chatSessionId: null }),
   restoreChatSession: (id, messages) => set({ chatSessionId: id, chatMessages: messages }),
   setChatSessionId: (id) => set({ chatSessionId: id }),
+  recordAiUsage: (inputTokens, outputTokens, model) => set(state => {
+    // Month rollover check at record time, not just app start.
+    const base = state.aiUsage.month === currentMonth() ? state.aiUsage : emptyUsage();
+    const next = {
+      ...base,
+      inputTokens: base.inputTokens + inputTokens,
+      outputTokens: base.outputTokens + outputTokens,
+      costUsd: base.costUsd + estimateCostUsd(model, inputTokens, outputTokens),
+      lastInputTokens: inputTokens,
+      lastOutputTokens: outputTokens,
+    };
+    saveAiUsage(next);
+    return { aiUsage: next };
+  }),
   setChatLoading: (v) => set({ chatLoading: v }),
   appendToLastAssistantMessage: (text) => set(state => {
     const list = state.chatMessages;
