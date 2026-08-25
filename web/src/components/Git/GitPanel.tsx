@@ -91,6 +91,15 @@ export function GitPanel() {
     }
   };
 
+  // #100: one-click AI review — routes through the chat panel so the result
+  // streams as markdown and lands in the persistent chat history.
+  const handleAiReview = () => {
+    const s = useAppStore.getState();
+    if (!s.rightPanelVisible) s.toggleRightPanel();
+    s.setActiveRightTab('chat');
+    s.setPendingChatInput('/code-review @git-diff');
+  };
+
   const handleGenerateCommitMessage = async () => {
     if (generating) {
       // Clicking while generating = stop
@@ -195,6 +204,14 @@ export function GitPanel() {
         </button>
         <button onClick={handlePull} className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${btnBg}`}>
           <Download size={12} /> Pull
+        </button>
+        <button
+          onClick={handleAiReview}
+          disabled={!isTauri || !projectRoot || gitStatus.length === 0}
+          className={`flex items-center gap-1 px-2 py-1 text-xs rounded ${btnBg} disabled:opacity-40 disabled:cursor-not-allowed`}
+          title="변경사항(diff)을 AI가 리뷰 — 결과는 AI 채팅 패널에 표시"
+        >
+          <Sparkles size={12} /> AI Review
         </button>
       </div>
 

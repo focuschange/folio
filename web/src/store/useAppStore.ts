@@ -64,6 +64,9 @@ interface AppState {
   chatSessionId: string | null;
   /** #104: this month's AI token usage + estimated cost. */
   aiUsage: AiUsageState;
+  /** #100: message queued by another component (e.g. GitPanel AI Review) for
+   *  the chat panel to auto-send once it's mounted. */
+  pendingChatInput: string | null;
 
   // Settings
   settings: AppSettings;
@@ -139,6 +142,7 @@ interface AppState {
   setChatSessionId: (id: string | null) => void;
   /** Add one finished AI request's token usage to the monthly counters. */
   recordAiUsage: (inputTokens: number, outputTokens: number, model: string) => void;
+  setPendingChatInput: (text: string | null) => void;
   setChatLoading: (v: boolean) => void;
   appendToLastAssistantMessage: (text: string) => void;
   setLastAssistantMessage: (content: string) => void;
@@ -199,6 +203,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   chatLoading: false,
   chatSessionId: null,
   aiUsage: loadAiUsage(),
+  pendingChatInput: null,
   // Initialize settings synchronously from cached theme so first paint already
   // matches the user's preference (no dark→light flash). Full settings are
   // hydrated from disk by useSettings shortly after mount.
@@ -573,6 +578,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     saveAiUsage(next);
     return { aiUsage: next };
   }),
+  setPendingChatInput: (text) => set({ pendingChatInput: text }),
   setChatLoading: (v) => set({ chatLoading: v }),
   appendToLastAssistantMessage: (text) => set(state => {
     const list = state.chatMessages;
