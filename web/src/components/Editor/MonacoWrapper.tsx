@@ -136,6 +136,33 @@ export function MonacoWrapper({ tab, onEditorMount }: MonacoWrapperProps) {
       updateTabCursor(tab.id, e.position.lineNumber, e.position.column);
     });
 
+    // #128: auto-copy mouse selections to the clipboard (opt-in setting).
+    // Selection events fire continuously while dragging, so debounce until
+    // the selection has been stable for a moment.
+    let autoCopyTimer: ReturnType<typeof setTimeout> | undefined;
+    editor.onDidChangeCursorSelection((e) => {
+      if (e.source !== 'mouse') return;
+      if (!useAppStore.getState().settings.autoCopyOnSelect) return;
+      clearTimeout(autoCopyTimer);
+      autoCopyTimer = setTimeout(async () => {
+        try {
+          const selection = editor.getSelection();
+          if (!selection || selection.isEmpty()) return;
+          const text = editor.getModel()?.getValueInRange(selection);
+          if (!text) return;
+          if ('__TAURI_INTERNALS__' in window) {
+            // WKWebView blocks navigator.clipboard outside a user gesture
+            // (this runs from a debounce timer), so go through the Tauri
+            // clipboard plugin instead.
+            const { writeText } = await import('@tauri-apps/plugin-clipboard-manager');
+            await writeText(text);
+          } else {
+            await navigator.clipboard.writeText(text);
+          }
+        } catch { /* disposed editor or clipboard denied — best effort */ }
+      }, 300);
+    });
+
     // Register custom Format Document action — appears in right-click context menu
     editor.addAction({
       id: 'folio.format-document',

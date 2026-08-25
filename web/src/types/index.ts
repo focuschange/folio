@@ -162,6 +162,8 @@ export interface AppSettings {
   showHiddenFiles: boolean;
   /** Monthly AI spend budget in USD for the status-bar warning. 0 = no limit. */
   aiMonthlyBudgetUsd: number;
+  /** Auto-copy text to clipboard when selected with the mouse. Default false. */
+  autoCopyOnSelect: boolean;
 }
 
 /** Cumulative AI token usage for the current month (#104). Persisted in
@@ -246,4 +248,5 @@ export const defaultSettings: AppSettings = {
   scrollSync: true,
   showHiddenFiles: false,
   aiMonthlyBudgetUsd: 0,
+  autoCopyOnSelect: false,
 };
