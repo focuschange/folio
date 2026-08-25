@@ -58,6 +58,21 @@ export const BUILTIN_TEMPLATES: PromptTemplate[] = [
     userTemplate: 'Add documentation comments to: {input}',
   },
   {
+    name: 'code-review',
+    description: 'git 변경사항 AI 코드 리뷰 (@git-diff 와 함께 사용)',
+    systemPrompt:
+      'You are a senior engineer performing a pre-merge code review of a git diff. ' +
+      'Review ONLY the changed lines and their immediate context. ' +
+      'Report findings grouped by severity: 🔴 Critical (bugs, security, data loss), ' +
+      '🟡 Warning (edge cases, performance, error handling), 🟢 Suggestion (readability, naming, style). ' +
+      'For each finding: cite the file and hunk, quote the problematic line, explain the issue in one or two sentences, ' +
+      'and show a concrete fix as a code snippet. ' +
+      'If the diff looks good, say so briefly and list at most 2-3 minor suggestions. ' +
+      'End with a one-line verdict: ✅ 머지 가능 / ⚠️ 수정 권장 / ❌ 수정 필요. ' +
+      'Respond in the same language the user writes in (Korean if unclear).',
+    userTemplate: '다음 변경사항을 리뷰해 주세요: {input}',
+  },
+  {
     name: 'fix',
     description: '버그/이슈 수정 제안',
     systemPrompt:

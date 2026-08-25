@@ -284,8 +284,10 @@ export function AiChatPanel() {
     }
   }, [chatSessionId, clearChatMessages]);
 
-  const handleSend = useCallback(async () => {
-    const raw = input.trim();
+  const handleSend = useCallback(async (overrideText?: unknown) => {
+    // overrideText: programmatic sends (#100 GitPanel AI Review). Guard with
+    // typeof — button onClick passes a MouseEvent as the first argument.
+    const raw = (typeof overrideText === 'string' ? overrideText : input).trim();
     if (!raw || chatLoading) return;
 
     setError(null);
@@ -358,6 +360,16 @@ export function AiChatPanel() {
     );
     streamCtrlRef.current = ctrl;
   }, [input, chatLoading, chatMessages, includeContext, activeTab, tabs, projectRoot, addChatMessage, setChatLoading, appendToLastAssistantMessage, setLastAssistantMessage]);
+
+  // #100: auto-send a message queued by another component (GitPanel AI Review).
+  const pendingChatInput = useAppStore(s => s.pendingChatInput);
+  const setPendingChatInput = useAppStore(s => s.setPendingChatInput);
+  useEffect(() => {
+    if (pendingChatInput && !chatLoading) {
+      setPendingChatInput(null);
+      handleSend(pendingChatInput);
+    }
+  }, [pendingChatInput, chatLoading, setPendingChatInput, handleSend]);
 
   const handleStop = useCallback(() => {
     streamCtrlRef.current?.cancel();
