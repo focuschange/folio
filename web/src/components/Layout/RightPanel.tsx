@@ -26,24 +26,24 @@ import {
 } from 'lucide-react';
 import type { RightTab } from '../../types';
 
-const tabItems: { id: RightTab; icon: typeof FileCode2; label: string }[] = [
-  { id: 'outline', icon: FileCode2, label: 'Outline' },
-  { id: 'files', icon: Files, label: 'Files' },
-  { id: 'git', icon: GitBranch, label: 'Git' },
-  { id: 'info', icon: Info, label: 'Info' },
-  { id: 'todos', icon: Bug, label: 'TODOs' },
-  { id: 'toc', icon: Hash, label: 'TOC' },
-  { id: 'links', icon: Link2, label: 'Links' },
-  { id: 'recent', icon: History, label: 'Recent' },
-  { id: 'bookmarks', icon: Bookmark, label: 'Bookmarks' },
-  { id: 'images', icon: ImageIcon, label: 'Images' },
-  { id: 'chat', icon: MessageSquare, label: 'AI Chat' },
-  { id: 'snippets', icon: Code2, label: 'Snippets' },
-  { id: 'tasks', icon: Play, label: 'Tasks' },
-  { id: 'docs', icon: BookOpen, label: 'Docs' },
-  { id: 'ssh', icon: Server, label: 'SSH' },
-  { id: 'tunnel', icon: ArrowRightLeft, label: 'Tunnel' },
-  { id: 'jekyll', icon: Globe, label: 'Jekyll' },
+const tabItems: { id: RightTab; icon: typeof FileCode2; label: string; desc: string }[] = [
+  { id: 'outline', icon: FileCode2, label: 'Outline', desc: '심볼 구조' },
+  { id: 'files', icon: Files, label: 'Files', desc: '열린 파일' },
+  { id: 'git', icon: GitBranch, label: 'Git', desc: '변경사항·커밋' },
+  { id: 'info', icon: Info, label: 'Info', desc: '파일 정보' },
+  { id: 'todos', icon: Bug, label: 'TODOs', desc: 'TODO/FIXME 목록' },
+  { id: 'toc', icon: Hash, label: 'TOC', desc: '마크다운 목차' },
+  { id: 'links', icon: Link2, label: 'Links', desc: '링크 목록' },
+  { id: 'recent', icon: History, label: 'Recent', desc: '최근 파일' },
+  { id: 'bookmarks', icon: Bookmark, label: 'Bookmarks', desc: '북마크' },
+  { id: 'images', icon: ImageIcon, label: 'Images', desc: '이미지 갤러리' },
+  { id: 'chat', icon: MessageSquare, label: 'AI Chat', desc: 'AI 어시스턴트' },
+  { id: 'snippets', icon: Code2, label: 'Snippets', desc: '코드 스니펫' },
+  { id: 'tasks', icon: Play, label: 'Tasks', desc: '태스크 러너' },
+  { id: 'docs', icon: BookOpen, label: 'Docs', desc: '문서 미리보기' },
+  { id: 'ssh', icon: Server, label: 'SSH', desc: '원격 파일 편집' },
+  { id: 'tunnel', icon: ArrowRightLeft, label: 'Tunnel', desc: 'SSH 터널' },
+  { id: 'jekyll', icon: Globe, label: 'Jekyll', desc: 'GitHub Pages' },
 ];
 
 export function RightPanel() {
@@ -142,7 +142,7 @@ export function RightPanel() {
         ref={tabsContainerRef}
         className={`flex items-center gap-0.5 px-1 py-1 border-b ${border} shrink-0`}
       >
-        {orderedTabs.map(({ id, icon: Icon, label }, i) => {
+        {orderedTabs.map(({ id, icon: Icon, label, desc }, i) => {
           const isActive = activeRightTab === id;
           const hidden = i >= visibleCount;
           return (
@@ -150,13 +150,21 @@ export function RightPanel() {
               key={id}
               ref={el => { tabRefs.current[i] = el; }}
               onClick={() => setActiveRightTab(id)}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-colors shrink-0 ${
+              className={`group relative flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-colors shrink-0 ${
                 isActive ? `${activeTabBg} ${textActive}` : `${textMuted} ${hoverBg}`
               }`}
-              title={label}
               style={hidden ? { display: 'none' } : undefined}
             >
               <Icon size={12} />
+              {/* Instant styled tooltip — the native title attr is too slow
+                  and subtle in WKWebView to discover 17 icon-only tabs. */}
+              <span className={`pointer-events-none absolute top-full left-1/2 -translate-x-1/2 mt-1.5 px-2 py-1 rounded text-[10px] whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity delay-100 z-30 shadow-md border ${
+                theme === 'dark'
+                  ? 'bg-zinc-800 border-zinc-600 text-zinc-200'
+                  : 'bg-white border-zinc-300 text-zinc-700'
+              }`}>
+                {label} · {desc}
+              </span>
             </button>
           );
         })}
@@ -182,7 +190,7 @@ export function RightPanel() {
                 theme === 'dark' ? 'bg-zinc-800 border-zinc-700 text-zinc-200' : 'bg-white border-zinc-200 text-zinc-800'
               }`}
             >
-              {hiddenTabs.map(({ id, icon: Icon, label }) => (
+              {hiddenTabs.map(({ id, icon: Icon, label, desc }) => (
                 <button
                   key={id}
                   onClick={() => {
@@ -193,6 +201,7 @@ export function RightPanel() {
                 >
                   <Icon size={12} />
                   <span>{label}</span>
+                  <span className={`ml-auto text-[10px] ${textMuted}`}>{desc}</span>
                 </button>
               ))}
             </div>
