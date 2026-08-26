@@ -1,6 +1,12 @@
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react';
 import { useAppStore } from '../../store/useAppStore';
-import { isSensitivePath, SENSITIVE_PLACEHOLDER } from '../../utils/sensitivePatterns';
+import {
+  isSensitivePath,
+  SENSITIVE_PLACEHOLDER,
+  detectSecrets,
+  redactSecrets,
+  type SecretHit,
+} from '../../utils/sensitivePatterns';
 import { Send, Trash2, FileCode2, Loader2, AlertCircle, Settings, Square, Copy, ArrowDownToLine, Check, History, X } from 'lucide-react';
 import type { ChatMessage, AiConfig, ChatSessionMeta } from '../../types';
 import ReactMarkdown from 'react-markdown';
@@ -284,51 +290,26 @@ export function AiChatPanel() {
     }
   }, [chatSessionId, clearChatMessages]);
 
-  const handleSend = useCallback(async (overrideText?: unknown) => {
-    // overrideText: programmatic sends (#100 GitPanel AI Review). Guard with
-    // typeof — button onClick passes a MouseEvent as the first argument.
-    const raw = (typeof overrideText === 'string' ? overrideText : input).trim();
-    if (!raw || chatLoading) return;
+  // #105: outgoing payload held back while the secret warning banner is shown.
+  const [secretWarning, setSecretWarning] = useState<{
+    hits: SecretHit[];
+    displayContent: string;
+    context?: string;
+    systemOverride?: string;
+    rawInput: string;
+  } | null>(null);
 
-    setError(null);
-    setInput('');
-
-    // Slash command: same as before
-    const slash = parseSlashCommand(raw);
-    const displayContent = slash ? expandUserMessage(slash.template, slash.rest || '(current file context)') : raw;
-    const systemOverride = slash ? slash.template.systemPrompt : undefined;
-    const useContext = slash ? (slash.template.useFileContext ?? true) : includeContext;
-
-    // @mentions: resolve now (async — may hit Tauri for file reads / git diff)
-    let mentionBlock = '';
-    if (isTauri) {
-      try {
-        const { contextBlock } = await resolveMentions(displayContent, { tabs, projectRoot });
-        mentionBlock = contextBlock;
-      } catch (e) {
-        // If resolution explodes entirely, just send plain text — don't block the user
-        console.error('[folio] mention resolution failed', e);
-      }
-    }
-
+  // Actual dispatch — payload is final (post-slash, post-mention, post-redact).
+  const dispatchSend = useCallback(async (
+    displayContent: string,
+    context: string | undefined,
+    systemOverride: string | undefined,
+  ) => {
     const userMsg: ChatMessage = { role: 'user', content: displayContent, timestamp: Date.now() };
     addChatMessage(userMsg);
 
     const allMessages = [...chatMessages, userMsg];
     const apiMessages = allMessages.map(m => ({ role: m.role, content: m.content }));
-
-    // Context priority:
-    //   mentionBlock (resolved @mentions)  always wins when present
-    //   else fallback to active-tab snippet (existing behavior)
-    let context: string | undefined;
-    if (mentionBlock) {
-      context = mentionBlock;
-    } else if (useContext && activeTab) {
-      const body = isSensitivePath(activeTab.path)
-        ? SENSITIVE_PLACEHOLDER
-        : activeTab.content.slice(0, 8000);
-      context = `File: ${activeTab.path}\nLanguage: ${activeTab.language}\n\n${body}`;
-    }
 
     if (!isTauri) {
       addChatMessage({
@@ -359,7 +340,77 @@ export function AiChatPanel() {
       },
     );
     streamCtrlRef.current = ctrl;
-  }, [input, chatLoading, chatMessages, includeContext, activeTab, tabs, projectRoot, addChatMessage, setChatLoading, appendToLastAssistantMessage, setLastAssistantMessage]);
+  }, [chatMessages, addChatMessage, setChatLoading, appendToLastAssistantMessage, setLastAssistantMessage]);
+
+  const handleSend = useCallback(async (overrideText?: unknown) => {
+    // overrideText: programmatic sends (#100 GitPanel AI Review). Guard with
+    // typeof — button onClick passes a MouseEvent as the first argument.
+    const raw = (typeof overrideText === 'string' ? overrideText : input).trim();
+    if (!raw || chatLoading) return;
+
+    setError(null);
+    setInput('');
+    setSecretWarning(null);
+
+    // Slash command: same as before
+    const slash = parseSlashCommand(raw);
+    const displayContent = slash ? expandUserMessage(slash.template, slash.rest || '(current file context)') : raw;
+    const systemOverride = slash ? slash.template.systemPrompt : undefined;
+    const useContext = slash ? (slash.template.useFileContext ?? true) : includeContext;
+
+    // @mentions: resolve now (async — may hit Tauri for file reads / git diff)
+    let mentionBlock = '';
+    if (isTauri) {
+      try {
+        const { contextBlock } = await resolveMentions(displayContent, { tabs, projectRoot });
+        mentionBlock = contextBlock;
+      } catch (e) {
+        // If resolution explodes entirely, just send plain text — don't block the user
+        console.error('[folio] mention resolution failed', e);
+      }
+    }
+
+    // Context priority:
+    //   mentionBlock (resolved @mentions)  always wins when present
+    //   else fallback to active-tab snippet (existing behavior)
+    let context: string | undefined;
+    if (mentionBlock) {
+      context = mentionBlock;
+    } else if (useContext && activeTab) {
+      const body = isSensitivePath(activeTab.path)
+        ? SENSITIVE_PLACEHOLDER
+        : activeTab.content.slice(0, 8000);
+      context = `File: ${activeTab.path}\nLanguage: ${activeTab.language}\n\n${body}`;
+    }
+
+    // #105: scan only the NEW outgoing parts (message + context) — prior
+    // messages in the history have already left the machine.
+    const hits = detectSecrets(context ? `${displayContent}\n${context}` : displayContent);
+    if (hits.length > 0) {
+      setSecretWarning({ hits, displayContent, context, systemOverride, rawInput: raw });
+      return;
+    }
+
+    await dispatchSend(displayContent, context, systemOverride);
+  }, [input, chatLoading, includeContext, activeTab, tabs, projectRoot, dispatchSend]);
+
+  // #105: banner actions — redact & send / send as-is / cancel (restore input).
+  const confirmSecretSend = useCallback(async (redact: boolean) => {
+    if (!secretWarning) return;
+    const { displayContent, context, systemOverride } = secretWarning;
+    setSecretWarning(null);
+    await dispatchSend(
+      redact ? redactSecrets(displayContent) : displayContent,
+      redact && context ? redactSecrets(context) : context,
+      systemOverride,
+    );
+  }, [secretWarning, dispatchSend]);
+
+  const cancelSecretSend = useCallback(() => {
+    if (!secretWarning) return;
+    setInput(secretWarning.rawInput);
+    setSecretWarning(null);
+  }, [secretWarning]);
 
   // #100: auto-send a message queued by another component (GitPanel AI Review).
   const pendingChatInput = useAppStore(s => s.pendingChatInput);
@@ -622,6 +673,45 @@ export function AiChatPanel() {
 
         <div ref={messagesEndRef} />
       </div>
+
+      {/* #105: secret-detection warning — the send is held until a choice */}
+      {secretWarning && (
+        <div className={`px-3 py-2 border-t ${border} ${theme === 'dark' ? 'bg-amber-900/20' : 'bg-amber-50'}`}>
+          <div className="flex items-start gap-2 text-xs text-amber-500">
+            <AlertCircle size={13} className="shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <div className="font-semibold mb-1">전송 내용에서 민감정보가 감지되었습니다</div>
+              <ul className="space-y-0.5 mb-2">
+                {secretWarning.hits.map(h => (
+                  <li key={h.name} className="font-mono text-[11px]">
+                    • {h.name} × {h.count} — <span className="opacity-70">{h.preview}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => confirmSecretSend(true)}
+                  className="px-2 py-1 rounded text-[11px] bg-amber-600 text-white hover:bg-amber-500"
+                >
+                  마스킹 후 전송
+                </button>
+                <button
+                  onClick={() => confirmSecretSend(false)}
+                  className={`px-2 py-1 rounded text-[11px] border ${theme === 'dark' ? 'border-zinc-600 hover:bg-zinc-800' : 'border-zinc-300 hover:bg-zinc-100'}`}
+                >
+                  그대로 전송
+                </button>
+                <button
+                  onClick={cancelSecretSend}
+                  className={`px-2 py-1 rounded text-[11px] ${textMuted} hover:underline`}
+                >
+                  취소
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className={`relative flex items-end gap-2 px-3 py-2 border-t ${border}`}>
         {/* Slash dropdown */}
