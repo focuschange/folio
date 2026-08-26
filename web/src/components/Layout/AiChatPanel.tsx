@@ -468,7 +468,8 @@ export function AiChatPanel() {
     }
   };
 
-  const noApiKey = aiConfig && !aiConfig.apiKey;
+  // #103: local provider (Ollama/LM Studio) works without an API key.
+  const noApiKey = aiConfig && !aiConfig.apiKey && aiConfig.provider !== 'local';
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
