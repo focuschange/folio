@@ -44,15 +44,18 @@ export function SettingsDialog() {
   // AI config state
   const [aiConfig, setAiConfig] = useState<AiConfig>({
     provider: 'claude', apiKey: '', model: 'claude-sonnet-4-20250514',
-    ghostEnabled: false, ghostModel: undefined,
+    ghostEnabled: false, ghostModel: undefined, baseUrl: undefined,
   });
   const [aiSaved, setAiSaved] = useState(false);
+  // #103: providers that already have a stored key (server keeps one key per provider)
+  const [providersWithKey, setProvidersWithKey] = useState<string[]>([]);
 
-  useEffect(() => {
+  const loadAiConfig = () => {
     if (!isTauri) return;
     tauriInvoke<string>('load_ai_config')
       .then(json => {
         const cfg = JSON.parse(json);
+        setProvidersWithKey(cfg.providers_with_key || []);
         setAiConfig({
           provider: cfg.provider || 'claude',
           // api_key is masked server-side; show placeholder when a key is already stored
@@ -60,10 +63,13 @@ export function SettingsDialog() {
           model: cfg.model || 'claude-sonnet-4-20250514',
           ghostEnabled: !!cfg.ghost_enabled,
           ghostModel: cfg.ghost_model || undefined,
+          baseUrl: cfg.base_url || undefined,
         });
       })
       .catch(() => {});
-  }, []);
+  };
+
+  useEffect(loadAiConfig, []);
 
   const saveAiConfig = async () => {
     if (!isTauri) return;
@@ -75,12 +81,16 @@ export function SettingsDialog() {
       model: aiConfig.model,
       ghost_enabled: !!aiConfig.ghostEnabled,
       ghost_model: aiConfig.ghostModel || null,
+      base_url: aiConfig.baseUrl?.trim() || null,
     });
     try {
       await tauriInvoke('save_ai_config', { configJson: json });
       // Flush the in-memory config cache so the Ghost Text provider
       // picks up the new toggle/model on the next keystroke.
       invalidateGhostTextConfig();
+      // Re-read so a freshly typed key turns into the mask and the
+      // per-provider key indicators stay in sync.
+      loadAiConfig();
       setAiSaved(true);
       setTimeout(() => setAiSaved(false), 2000);
     } catch (e) { console.error('Failed to save AI config:', e); }
@@ -230,47 +240,83 @@ export function SettingsDialog() {
                   value={aiConfig.provider}
                   onChange={e => {
                     const p = e.target.value;
-                    const defaultModel = p === 'openai' ? 'gpt-4o' : 'claude-sonnet-4-20250514';
+                    const defaultModel =
+                      p === 'openai' ? 'gpt-4o' : p === 'local' ? 'llama3.1' : 'claude-sonnet-4-20250514';
                     // Reset ghost_model too — model ids differ between providers.
-                    setAiConfig(c => ({ ...c, provider: p, model: defaultModel, apiKey: '', ghostModel: undefined }));
+                    // Keys are stored per provider — show the mask when this
+                    // provider already has one (empty field = "unchanged").
+                    const masked = providersWithKey.includes(p) ? '••••••••' : '';
+                    setAiConfig(c => ({ ...c, provider: p, model: defaultModel, apiKey: masked, ghostModel: undefined }));
                   }}
                   className={selectClass}
                 >
                   <option value="claude">Claude (Anthropic)</option>
                   <option value="openai">OpenAI</option>
+                  <option value="local">Local (Ollama / LM Studio)</option>
                 </select>
               </SettingRow>
-              <SettingRow label="API Key">
+              {aiConfig.provider === 'local' && (
+                <SettingRow label="Base URL">
+                  <input
+                    type="text"
+                    value={aiConfig.baseUrl ?? ''}
+                    onChange={e => setAiConfig(c => ({ ...c, baseUrl: e.target.value || undefined }))}
+                    placeholder="http://localhost:11434/v1"
+                    className={inputClass}
+                  />
+                </SettingRow>
+              )}
+              <SettingRow label={aiConfig.provider === 'local' ? 'API Key (선택)' : 'API Key'}>
                 <input
                   type="password"
                   value={aiConfig.apiKey}
                   onChange={e => setAiConfig(c => ({ ...c, apiKey: e.target.value }))}
-                  placeholder={aiConfig.provider === 'openai' ? 'sk-...' : 'sk-ant-...'}
+                  placeholder={
+                    aiConfig.provider === 'openai' ? 'sk-...'
+                      : aiConfig.provider === 'local' ? '(로컬 서버는 보통 불필요)'
+                      : 'sk-ant-...'
+                  }
                   className={inputClass}
                 />
               </SettingRow>
               <SettingRow label="Model">
-                <select
-                  value={aiConfig.model}
-                  onChange={e => setAiConfig(c => ({ ...c, model: e.target.value }))}
-                  className={selectClass}
-                >
-                  {aiConfig.provider === 'claude' ? (
-                    <>
-                      <option value="claude-sonnet-4-20250514">Claude Sonnet 4</option>
-                      <option value="claude-haiku-4-20250514">Claude Haiku 4</option>
-                      <option value="claude-opus-4-20250514">Claude Opus 4</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="gpt-4o">GPT-4o</option>
-                      <option value="gpt-4o-mini">GPT-4o Mini</option>
-                      <option value="gpt-4-turbo">GPT-4 Turbo</option>
-                      <option value="o3-mini">o3-mini</option>
-                    </>
-                  )}
-                </select>
+                {aiConfig.provider === 'local' ? (
+                  <input
+                    type="text"
+                    value={aiConfig.model}
+                    onChange={e => setAiConfig(c => ({ ...c, model: e.target.value }))}
+                    placeholder="llama3.1, qwen2.5-coder, ..."
+                    className={inputClass}
+                  />
+                ) : (
+                  <select
+                    value={aiConfig.model}
+                    onChange={e => setAiConfig(c => ({ ...c, model: e.target.value }))}
+                    className={selectClass}
+                  >
+                    {aiConfig.provider === 'claude' ? (
+                      <>
+                        <option value="claude-sonnet-4-20250514">Claude Sonnet 4</option>
+                        <option value="claude-haiku-4-20250514">Claude Haiku 4</option>
+                        <option value="claude-opus-4-20250514">Claude Opus 4</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="gpt-4o">GPT-4o</option>
+                        <option value="gpt-4o-mini">GPT-4o Mini</option>
+                        <option value="gpt-4-turbo">GPT-4 Turbo</option>
+                        <option value="o3-mini">o3-mini</option>
+                      </>
+                    )}
+                  </select>
+                )}
               </SettingRow>
+              {aiConfig.provider === 'local' && (
+                <div className={`text-[10px] ${textMuted} leading-relaxed`}>
+                  OpenAI 호환 API 로 연결합니다. Ollama: <code>http://localhost:11434/v1</code>,
+                  LM Studio: <code>http://localhost:1234/v1</code>. 코드가 외부로 전송되지 않습니다.
+                </div>
+              )}
 
               {/* Ghost Text (#94) — Copilot-style inline completions */}
               <div className={`mt-3 pt-3 border-t ${border}`}>
@@ -286,6 +332,15 @@ export function SettingsDialog() {
                 {aiConfig.ghostEnabled && (
                   <div className="mt-2">
                     <SettingRow label="빠른 모델">
+                      {aiConfig.provider === 'local' ? (
+                        <input
+                          type="text"
+                          value={aiConfig.ghostModel ?? ''}
+                          onChange={e => setAiConfig(c => ({ ...c, ghostModel: e.target.value || undefined }))}
+                          placeholder="비우면 메인 모델 사용"
+                          className={inputClass}
+                        />
+                      ) : (
                       <select
                         value={aiConfig.ghostModel ?? ''}
                         onChange={e => setAiConfig(c => ({ ...c, ghostModel: e.target.value || undefined }))}
@@ -304,6 +359,7 @@ export function SettingsDialog() {
                           </>
                         )}
                       </select>
+                      )}
                     </SettingRow>
                   </div>
                 )}
@@ -345,6 +401,8 @@ export function SettingsDialog() {
                 API 키는 로컬에만 저장됩니다 (<code>~/.folio/ai-config.json</code>).
                 {aiConfig.provider === 'claude'
                   ? ' Anthropic API에 직접 연결됩니다.'
+                  : aiConfig.provider === 'local'
+                  ? ' 로컬 서버에만 연결됩니다 — 코드가 외부로 나가지 않습니다.'
                   : ' OpenAI API에 직접 연결됩니다.'}
               </div>
             </>

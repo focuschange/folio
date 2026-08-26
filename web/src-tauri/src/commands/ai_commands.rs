@@ -22,6 +22,15 @@ pub struct AiConfig {
     pub ghost_enabled: bool,
     #[serde(default)]
     pub ghost_model: Option<String>,
+    // #103: base URL for OpenAI-compatible local servers (Ollama/LM Studio).
+    // Only used when provider == "local"; e.g. "http://localhost:11434/v1".
+    #[serde(default)]
+    pub base_url: Option<String>,
+    // #103: per-provider API keys, so switching provider never loses a stored
+    // key. The legacy `api_key` field mirrors the current provider's key for
+    // backward compatibility with older builds reading the same file.
+    #[serde(default)]
+    pub api_keys: std::collections::HashMap<String, String>,
 }
 
 impl Default for AiConfig {
@@ -32,6 +41,8 @@ impl Default for AiConfig {
             model: "claude-sonnet-4-20250514".into(),
             ghost_enabled: false,
             ghost_model: None,
+            base_url: None,
+            api_keys: std::collections::HashMap::new(),
         }
     }
 }
@@ -42,9 +53,8 @@ fn config_path() -> PathBuf {
     dir.join("ai-config.json")
 }
 
-/// Internal helper — returns the full config including the real API key.
-/// Never expose this to the frontend.
-pub fn load_ai_config_internal() -> AiConfig {
+/// Raw config exactly as stored on disk (no key normalization).
+fn load_ai_config_raw() -> AiConfig {
     let path = config_path();
     if path.exists() {
         fs::read_to_string(&path)
@@ -56,16 +66,41 @@ pub fn load_ai_config_internal() -> AiConfig {
     }
 }
 
-/// Frontend-safe view of AI config — API key is replaced with a boolean indicator.
+/// Internal helper — returns the full config including the real API key.
+/// `api_key` is normalized to the CURRENT provider's key (per-provider map
+/// wins; legacy single-key files keep working untouched).
+/// Never expose this to the frontend.
+pub fn load_ai_config_internal() -> AiConfig {
+    let mut cfg = load_ai_config_raw();
+    if !cfg.api_keys.is_empty() {
+        cfg.api_key = cfg.api_keys.get(&cfg.provider).cloned().unwrap_or_default();
+    }
+    cfg
+}
+
+/// Frontend-safe view of AI config — API keys are replaced with boolean indicators.
 #[tauri::command]
 pub async fn load_ai_config() -> Result<String, String> {
     let cfg = load_ai_config_internal();
+    // Which providers already have a stored key (for the settings UI mask).
+    let raw = load_ai_config_raw();
+    let mut providers_with_key: Vec<String> = raw
+        .api_keys
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, _)| k.clone())
+        .collect();
+    if raw.api_keys.is_empty() && !raw.api_key.is_empty() {
+        providers_with_key.push(raw.provider.clone());
+    }
     let public = serde_json::json!({
         "provider": cfg.provider,
         "has_api_key": !cfg.api_key.is_empty(),
+        "providers_with_key": providers_with_key,
         "model": cfg.model,
         "ghost_enabled": cfg.ghost_enabled,
         "ghost_model": cfg.ghost_model,
+        "base_url": cfg.base_url,
     });
     serde_json::to_string_pretty(&public).map_err(|e| e.to_string())
 }
@@ -73,15 +108,34 @@ pub async fn load_ai_config() -> Result<String, String> {
 #[tauri::command]
 pub async fn save_ai_config(config_json: String) -> Result<(), String> {
     let path = config_path();
-    // If the payload omits api_key, preserve the one already stored on disk.
     let mut incoming: serde_json::Value =
         serde_json::from_str(&config_json).map_err(|e| e.to_string())?;
-    if incoming.get("api_key").is_none() {
-        let existing = load_ai_config_internal();
-        if !existing.api_key.is_empty() {
-            incoming["api_key"] = serde_json::Value::String(existing.api_key);
+    let existing = load_ai_config_raw();
+
+    // Per-provider key map; migrate a legacy single-key file on first save.
+    let mut api_keys = existing.api_keys.clone();
+    if api_keys.is_empty() && !existing.api_key.is_empty() {
+        api_keys.insert(existing.provider.clone(), existing.api_key.clone());
+    }
+
+    let provider = incoming
+        .get("provider")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&existing.provider)
+        .to_string();
+
+    // A non-empty api_key in the payload sets the key for the CURRENT provider.
+    // Empty or absent means "unchanged" — stored keys are never wiped implicitly.
+    if let Some(k) = incoming.get("api_key").and_then(|v| v.as_str()) {
+        if !k.is_empty() {
+            api_keys.insert(provider.clone(), k.to_string());
         }
     }
+
+    let current_key = api_keys.get(&provider).cloned().unwrap_or_default();
+    incoming["api_key"] = serde_json::Value::String(current_key);
+    incoming["api_keys"] = serde_json::json!(api_keys);
+
     let merged = serde_json::to_string_pretty(&incoming).map_err(|e| e.to_string())?;
     fs::write(&path, &merged).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -92,6 +146,37 @@ pub async fn save_ai_config(config_json: String) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// #103: OpenAI-compatible endpoint helpers. Provider "local" (Ollama/LM Studio)
+// reuses the OpenAI code paths against a user-configured base URL; the API key
+// is optional there, so the Authorization header is only sent when present.
+// ---------------------------------------------------------------------------
+
+fn openai_chat_url(config: &AiConfig) -> String {
+    let base = match config.provider.as_str() {
+        "local" => config
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("http://localhost:11434/v1"),
+        _ => "https://api.openai.com/v1",
+    };
+    format!("{}/chat/completions", base.trim_end_matches('/'))
+}
+
+fn requires_api_key(config: &AiConfig) -> bool {
+    config.provider != "local"
+}
+
+fn with_openai_auth(req: reqwest::RequestBuilder, config: &AiConfig) -> reqwest::RequestBuilder {
+    if config.api_key.is_empty() {
+        req
+    } else {
+        req.header("Authorization", format!("Bearer {}", config.api_key))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -195,12 +280,12 @@ struct OpenAiErrorDetail {
 pub async fn ai_chat(messages: Vec<ChatMessage>, context: Option<String>) -> Result<String, String> {
     let config = load_ai_config_internal();
 
-    if config.api_key.is_empty() {
+    if config.api_key.is_empty() && requires_api_key(&config) {
         return Err("API key not configured. Please set it in Settings → AI.".into());
     }
 
     match config.provider.as_str() {
-        "openai" => chat_openai(&config, &messages, context).await,
+        "openai" | "local" => chat_openai(&config, &messages, context).await,
         _ => chat_claude(&config, &messages, context).await,   // "claude" default
     }
 }
@@ -290,9 +375,7 @@ async fn chat_openai(config: &AiConfig, messages: &[ChatMessage], context: Optio
     };
 
     let client = reqwest::Client::new();
-    let response = client
-        .post("https://api.openai.com/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", config.api_key))
+    let response = with_openai_auth(client.post(openai_chat_url(config)), config)
         .header("content-type", "application/json")
         .json(&body)
         .send()
@@ -348,7 +431,7 @@ pub async fn ai_chat_stream(
     system_override: Option<String>,
 ) -> Result<(), String> {
     let config = load_config();
-    if config.api_key.is_empty() {
+    if config.api_key.is_empty() && requires_api_key(&config) {
         let _ = app.emit(
             &format!("ai-error-{}", request_id),
             json!({ "error": "API key not configured. Please set it in Settings → AI." }),
@@ -359,7 +442,7 @@ pub async fn ai_chat_stream(
     let system = build_system_with_context(context, system_override);
 
     let result = match config.provider.as_str() {
-        "openai" => stream_openai(&app, &request_id, &config, &messages, system).await,
+        "openai" | "local" => stream_openai(&app, &request_id, &config, &messages, system).await,
         _ => stream_claude(&app, &request_id, &config, &messages, system).await,
     };
 
@@ -519,7 +602,7 @@ pub async fn ai_ghost_text(
     language: Option<String>,
 ) -> Result<String, String> {
     let config = load_config();
-    if config.api_key.is_empty() {
+    if config.api_key.is_empty() && requires_api_key(&config) {
         return Err("API key not configured".into());
     }
     if !config.ghost_enabled {
@@ -548,7 +631,7 @@ pub async fn ai_ghost_text(
     let user = format!("{}[CURSOR]{}", prefix, suffix);
 
     match config.provider.as_str() {
-        "openai" => ghost_openai(&config, &model, &system, &user).await,
+        "openai" | "local" => ghost_openai(&config, &model, &system, &user).await,
         _ => ghost_claude(&config, &model, &system, &user).await,
     }
 }
@@ -597,9 +680,7 @@ async fn ghost_openai(config: &AiConfig, model: &str, system: &str, user: &str) 
         ],
     };
     let client = reqwest::Client::new();
-    let response = client
-        .post("https://api.openai.com/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", config.api_key))
+    let response = with_openai_auth(client.post(openai_chat_url(config)), config)
         .header("content-type", "application/json")
         .json(&body)
         .send()
@@ -639,19 +720,20 @@ async fn stream_openai(
         api_messages.push(OpenAiMessage { role: m.role.clone(), content: m.content.clone() });
     }
 
-    let body = json!({
+    let mut body = json!({
         "model": config.model,
         "max_tokens": 4096,
         "stream": true,
-        // #104: ask OpenAI to append a final chunk carrying token usage.
-        "stream_options": { "include_usage": true },
         "messages": api_messages,
     });
+    // #104: ask OpenAI to append a final chunk carrying token usage.
+    // #103: omitted for local servers — some (older LM Studio) reject it.
+    if config.provider != "local" {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
 
     let client = reqwest::Client::new();
-    let response = client
-        .post("https://api.openai.com/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", config.api_key))
+    let response = with_openai_auth(client.post(openai_chat_url(config)), config)
         .header("content-type", "application/json")
         .body(body.to_string())
         .send()

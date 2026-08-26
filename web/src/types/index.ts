@@ -98,6 +98,8 @@ export interface AiConfig {
   provider: string;
   apiKey: string;
   model: string;
+  /** #103: OpenAI-compatible base URL for local servers (provider === 'local'). */
+  baseUrl?: string;
   /** Ghost Text #94 — Copilot-style inline completions (opt-in per cost). */
   ghostEnabled?: boolean;
   /** Fast model for ghost text (e.g. claude-haiku-4, gpt-4o-mini). Fallback = `model`. */

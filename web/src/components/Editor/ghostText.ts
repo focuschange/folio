@@ -136,7 +136,9 @@ export function registerGhostText(): monaco.IDisposable | null {
       if (token.isCancellationRequested || myReq !== latestReq) return { items: [] };
 
       const config = await getConfig();
-      if (!config || !config.ghostEnabled || !config.apiKey) return { items: [] };
+      // #103: local provider works without an API key.
+      if (!config || !config.ghostEnabled) return { items: [] };
+      if (!config.apiKey && config.provider !== 'local') return { items: [] };
 
       const prefix = extractPrefix(model, position);
       const suffix = extractSuffix(model, position);
