@@ -58,7 +58,8 @@
           "sql", "graphql", "gql",
           "log", "csv", "tsv",
           "gradle", "gitignore", "gitattributes", "dockerfile",
-          "vue", "svelte", "astro"
+          "vue", "svelte", "astro",
+          "srt", "vtt", "ass", "ssa"
         ],
         "name": "Text Document",
         "description": "Editable text file",
